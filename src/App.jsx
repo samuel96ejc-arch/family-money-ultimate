@@ -1,20 +1,33 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+  memo,
+} from 'react';
 
 import {
-  Plus,
   Trash2,
   Wallet,
-  ArrowDownCircle,
-  ArrowUpCircle,
-  History,
   X,
-  Users,
   ChevronRight,
+  ArrowLeft,
   CloudLightning,
   Calendar,
   Zap,
   AlertTriangle,
   UserPlus,
+  Pencil,
+  Check,
+  TrendingUp,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Sparkles,
+  ShieldCheck,
+  Layers,
+  Percent,
+  Hash,
 } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
@@ -25,6 +38,7 @@ import {
   getFirestore,
   collection,
   addDoc,
+  updateDoc,
   deleteDoc,
   doc,
   onSnapshot,
@@ -32,54 +46,71 @@ import {
 } from 'firebase/firestore';
 
 // ------------------------------------------------------------------
-
 // TU NUEVA LLAVE ACTIVA DE FIREBASE (Configurada y blindada de forma segura)
-
 // ------------------------------------------------------------------
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCWGb333yjJwWQIdtsC7TlJi6tz18p5klI',
-
   authDomain: 'family-money-c3a57.firebaseapp.com',
-
   projectId: 'family-money-c3a57',
-
   storageBucket: 'family-money-c3a57.firebasestorage.app',
-
   messagingSenderId: '208864806729',
-
   appId: '1:208864806729:web:a97b814cb536075110bc98',
-
   measurementId: 'G-F82ZBMZSXL',
 };
 
 // Inicializar Firebase
-
 const app = initializeApp(firebaseConfig);
-
 const auth = getAuth(app);
-
 const db = getFirestore(app);
 
 // ID COMPARTIDO PARA LA SINCRONIZACIÓN ENTRE DISPOSITIVOS
-
 const SHARED_ACCOUNT_ID = 'cuenta_principal_family_money';
+
+// ------------------------------------------------------------------
+// FORMATEADORES GLOBALES SINGLETON (Evita recrear Intl en cada render/tecla)
+// ------------------------------------------------------------------
+const CURRENCY_FORMATTER = new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const DECIMAL_FORMATTER = new Intl.NumberFormat('es-CO', {
+  style: 'decimal',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
+const formato = (v) => CURRENCY_FORMATTER.format(Number.isFinite(v) ? v : 0);
+const formatoSimple = (v) =>
+  DECIMAL_FORMATTER.format(Number.isFinite(v) ? v : 0);
+
+// Utilidad para obtener fecha ISO YYYY-MM-DD desde un registro existente
+const resolveFechaIso = (t) => {
+  if (t.fechaIso) return t.fechaIso;
+  if (t.fecha && t.fecha.includes('/')) {
+    const parts = t.fecha.split('/');
+    if (parts.length === 3) {
+      const [day, month, year] = parts;
+      return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    }
+  }
+  if (t.timestamp) {
+    return new Date(t.timestamp).toISOString().split('T')[0];
+  }
+  return new Date().toISOString().split('T')[0];
+};
 
 export default function App() {
   const [user, setUser] = useState(null);
-
   const [transactions, setTransactions] = useState([]);
-
   const [clientsConfig, setClientsConfig] = useState([]);
-
   const [view, setView] = useState('dashboard');
-
   const [selectedClient, setSelectedClient] = useState(null);
-
   const [loading, setLoading] = useState(true);
-
   const [syncStatus, setSyncStatus] = useState('idle');
-
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -105,7 +136,6 @@ export default function App() {
 
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
-
       if (!u) setLoading(false);
     });
   }, []);
@@ -123,19 +153,12 @@ export default function App() {
 
     const defaultClients = [
       { name: 'Neyra', includeInTotal: true, tableType: 'percentage' },
-
       { name: 'Alberto', includeInTotal: true, tableType: 'percentage' },
-
       { name: 'Aura', includeInTotal: true, tableType: 'percentage' },
-
       { name: 'Leo', includeInTotal: true, tableType: 'percentage' },
-
       { name: 'Orfa', includeInTotal: true, tableType: 'percentage' },
-
       { name: 'Adrián', includeInTotal: true, tableType: 'multiplier' },
-
       { name: 'Johana', includeInTotal: true, tableType: 'multiplier' },
-
       { name: 'Andrés', includeInTotal: false, tableType: 'multiplier' },
     ];
 
@@ -144,11 +167,9 @@ export default function App() {
       (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data().list || [];
-
           setClientsConfig(data.length < 3 ? defaultClients : data);
         } else {
           setDoc(configRef, { list: defaultClients });
-
           setClientsConfig(defaultClients);
         }
       },
@@ -160,26 +181,21 @@ export default function App() {
     const unsubscribeTrans = onSnapshot(
       transRef,
       (snapshot) => {
-        const data = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
+        const data = snapshot.docs.map((docItem) => ({
+          id: docItem.id,
+          ...docItem.data(),
         }));
 
         // Ordenamiento base por timestamp real para un cálculo preciso del acumulado histórico
-
         data.sort((a, b) => a.timestamp - b.timestamp);
 
         setTransactions(data);
-
         setLoading(false);
-
         setSyncStatus('saved');
-
         setTimeout(() => setSyncStatus('idle'), 2000);
       },
-      (err) => {
+      () => {
         setErrorMsg('Error de sincronización con la base de datos.');
-
         setLoading(false);
       }
     );
@@ -190,82 +206,126 @@ export default function App() {
     };
   }, [user]);
 
-  const getSaldoCliente = (nombre) =>
-    transactions
-      .filter((t) => t.cliente === nombre)
-      .reduce(
-        (acc, c) =>
-          c.tipo === 'venta' ? acc + (c.pesos || 0) : acc - (c.valorAbono || 0),
-        0
+  // Mapa memoizado de saldos por cliente: O(N) una sola vez cuando cambian las transacciones
+  const saldosPorCliente = useMemo(() => {
+    const map = {};
+    for (let i = 0; i < transactions.length; i++) {
+      const t = transactions[i];
+      const nombre = t.cliente;
+      if (!nombre) continue;
+      const delta =
+        t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0);
+      map[nombre] = (map[nombre] || 0) + delta;
+    }
+    return map;
+  }, [transactions]);
+
+  const getSaldoCliente = useCallback(
+    (nombre) => saldosPorCliente[nombre] || 0,
+    [saldosPorCliente]
+  );
+
+  const clientTransactions = useMemo(() => {
+    if (!selectedClient) return [];
+    return transactions.filter((t) => t.cliente === selectedClient.name);
+  }, [transactions, selectedClient]);
+
+  const agregarClienteNuevo = useCallback(
+    async (nombre, tipoTabla) => {
+      if (!nombre.trim()) return;
+
+      setSyncStatus('syncing');
+
+      const newList = [
+        ...clientsConfig,
+        { name: nombre.trim(), includeInTotal: true, tableType: tipoTabla },
+      ];
+
+      await setDoc(
+        doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'clients_v5_tricolor'),
+        { list: newList }
       );
+    },
+    [clientsConfig]
+  );
 
-  const agregarClienteNuevo = async (nombre, tipoTabla) => {
-    if (!nombre.trim()) return;
+  const handleSelectClient = useCallback((c) => {
+    setSelectedClient(c);
+    setView('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
-    setSyncStatus('syncing');
-
-    const newList = [
-      ...clientsConfig,
-      { name: nombre.trim(), includeInTotal: true, tableType: tipoTabla },
-    ];
-
-    await setDoc(
-      doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'clients_v5_tricolor'),
-      { list: newList }
-    );
-  };
-
-  const toggleInclusionGlobal = async (clienteObj) => {
-    setSyncStatus('syncing');
-
-    const newList = clientsConfig.map((c) =>
-      c.name === clienteObj.name
-        ? { ...c, includeInTotal: !c.includeInTotal }
-        : c
-    );
-
-    await setDoc(
-      doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'clients_v5_tricolor'),
-      { list: newList }
-    );
-  };
+  const handleBackToDashboard = useCallback(() => {
+    setSelectedClient(null);
+    setView('dashboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   if (loading)
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-4 border-blue-600 border-t-transparent"></div>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 text-white gap-4">
+        <div className="relative flex items-center justify-center">
+          <div className="h-14 w-14 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center animate-pulse">
+            <Wallet className="w-7 h-7 text-indigo-400" />
+          </div>
+          <div className="absolute -inset-2 rounded-3xl border-2 border-indigo-500/40 border-t-transparent animate-spin"></div>
+        </div>
+        <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
+          Sincronizando Bóveda Financiera...
+        </p>
       </div>
     );
 
   if (errorMsg)
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-red-50 p-6">
-        <div className="bg-white p-6 rounded-2xl shadow-xl max-w-sm border border-red-200 text-center flex flex-col items-center gap-4">
-          <AlertTriangle className="w-12 h-12 text-red-500 animate-bounce" />
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 p-6">
+        <div className="bg-slate-900 p-7 rounded-3xl shadow-2xl max-w-sm border border-rose-500/30 text-center flex flex-col items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center">
+            <AlertTriangle className="w-7 h-7 text-rose-400 animate-bounce" />
+          </div>
 
-          <h2 className="text-red-700 font-bold text-lg">
+          <h2 className="text-white font-bold text-lg">
             Puerta de Enlace Cerrada
           </h2>
 
-          <p className="text-gray-600 text-sm font-medium">{errorMsg}</p>
+          <p className="text-slate-300 text-sm font-medium leading-relaxed">
+            {errorMsg}
+          </p>
 
-          <div className="text-left bg-gray-50 p-3 rounded-lg text-xs font-mono text-gray-500">
-            Lee el chat para ver las 2 acciones exactas que debes activar en tus
-            paneles de Firebase y Google Cloud.
+          <div className="text-left bg-slate-950/90 border border-slate-800 p-3.5 rounded-xl text-xs font-mono text-slate-400">
+            Verifica la configuración de autenticación anónima y reglas en tu
+            consola de Firebase y Google Cloud.
           </div>
         </div>
       </div>
     );
 
   return (
-    <div className="min-h-screen bg-gray-100 font-sans text-gray-800 pb-10">
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-16 relative selection:bg-indigo-600 selection:text-white">
+      {/* Decoración ambiental sutil */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-gradient-to-b from-indigo-950/5 via-slate-900/0 to-transparent -z-10" />
+
+      {/* Indicador flotante de sincronización */}
       <div
-        className={`fixed top-4 right-4 z-50 transition-all ${
-          syncStatus === 'saved' ? 'opacity-100' : 'opacity-0'
+        className={`fixed bottom-5 right-5 z-50 transition-all duration-300 transform ${
+          syncStatus === 'saved' || syncStatus === 'syncing'
+            ? 'translate-y-0 opacity-100'
+            : 'translate-y-3 opacity-0 pointer-events-none'
         }`}
       >
-        <div className="bg-blue-800 text-white text-xs px-3 py-1 rounded-full shadow-lg flex items-center gap-2">
-          <CloudLightning className="w-3 h-3 text-yellow-400" /> Sincronizado
+        <div className="bg-slate-900/95 backdrop-blur-md text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-xl border border-slate-700/80 flex items-center gap-2">
+          <CloudLightning
+            className={`w-3.5 h-3.5 ${
+              syncStatus === 'syncing'
+                ? 'text-amber-400 animate-spin'
+                : 'text-emerald-400'
+            }`}
+          />
+          <span>
+            {syncStatus === 'syncing'
+              ? 'Sincronizando nube...'
+              : 'Sincronizado en tiempo real'}
+          </span>
         </div>
       </div>
 
@@ -273,23 +333,15 @@ export default function App() {
         <Dashboard
           clientsConfig={clientsConfig}
           getSaldo={getSaldoCliente}
-          onSelect={(c) => {
-            setSelectedClient(c);
-            setView('detail');
-          }}
+          onSelect={handleSelectClient}
           onAddClient={agregarClienteNuevo}
         />
       ) : (
         <ClientDetail
           clientObj={selectedClient}
-          transactions={transactions.filter(
-            (t) => t.cliente === selectedClient.name
-          )}
+          transactions={clientTransactions}
           saldoTotal={getSaldoCliente(selectedClient.name)}
-          onBack={() => {
-            setSelectedClient(null);
-            setView('dashboard');
-          }}
+          onBack={handleBackToDashboard}
           setSyncStatus={setSyncStatus}
         />
       )}
@@ -297,60 +349,108 @@ export default function App() {
   );
 }
 
-function Dashboard({ clientsConfig, getSaldo, onSelect, onAddClient }) {
+// ==================================================================
+// DASHBOARD PRINCIPAL (Diseño Fintech Ejecutivo)
+// ==================================================================
+const Dashboard = memo(function Dashboard({
+  clientsConfig,
+  getSaldo,
+  onSelect,
+  onAddClient,
+}) {
   const [isAdding, setIsAdding] = useState(false);
-
   const [newClientName, setNewClientName] = useState('');
-
   const [newClientType, setNewClientType] = useState('percentage');
 
-  const saldoGlobal = clientsConfig
-    .filter((c) => c.includeInTotal)
-    .reduce((acc, c) => acc + getSaldo(c.name), 0);
+  const regularClients = useMemo(
+    () => clientsConfig.filter((c) => c.includeInTotal),
+    [clientsConfig]
+  );
+
+  const specialClients = useMemo(
+    () => clientsConfig.filter((c) => !c.includeInTotal),
+    [clientsConfig]
+  );
+
+  const saldoGlobal = useMemo(
+    () => regularClients.reduce((acc, c) => acc + getSaldo(c.name), 0),
+    [regularClients, getSaldo]
+  );
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!newClientName.trim()) return;
     onAddClient(newClientName, newClientType);
     setIsAdding(false);
     setNewClientName('');
   };
 
-  const formato = (v) =>
-    new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(v);
-
   return (
-    <div className="max-w-md mx-auto">
-      {/* Header Tricolor Bandera de Venezuela */}
+    <div className="max-w-lg mx-auto px-4 pt-5 sm:pt-8">
+      {/* Tarjeta Principal de Balance Global */}
+      <header className="relative rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-6 sm:p-7 shadow-2xl shadow-slate-900/15 border border-slate-800 overflow-hidden mb-7">
+        {/* Efectos de luz de fondo */}
+        <div className="absolute -right-12 -top-12 w-48 h-48 rounded-full bg-indigo-500/20 blur-3xl pointer-events-none" />
+        <div className="absolute -left-12 -bottom-12 w-44 h-44 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
 
-      <header className="mb-6 rounded-b-3xl shadow-xl overflow-hidden relative">
-        <div className="h-24 bg-yellow-400"></div>
-
-        <div className="h-16 bg-blue-700 relative -mt-8 mx-4 rounded-xl shadow-lg flex items-center justify-between px-6 text-white">
-          <div>
-            <p className="text-xs text-blue-200">TOTAL GLOBAL</p>
-            <h1 className="text-2xl font-bold">{formato(saldoGlobal)}</h1>
+        {/* Barra superior de identidad */}
+        <div className="relative flex items-center justify-between mb-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-inner">
+              <Wallet className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div>
+              <span className="text-xs font-bold tracking-wider uppercase text-slate-300 block">
+                Family Money
+              </span>
+              <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" /> Cloud Sync
+                Activo
+              </span>
+            </div>
           </div>
 
-          <Wallet className="w-8 h-8 text-yellow-400" />
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+            Modo Rápido
+          </span>
         </div>
 
-        <div className="bg-red-600 -mt-8 pt-10 pb-2 px-6 flex justify-between items-center text-white">
-          <span className="text-[10px] bg-green-500 text-white font-bold px-2 py-0.5 rounded animate-pulse">
-            MODO RÁPIDO UNIVERSAL ✅
-          </span>
+        {/* Balance Total */}
+        <div className="relative">
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400 mb-1">
+            Balance Total General
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white">
+            {formato(saldoGlobal)}
+          </h1>
+        </div>
 
-          <p className="text-red-100 text-[10px]">*Excluye especiales</p>
+        {/* Pie de tarjeta con resumen */}
+        <div className="relative mt-6 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-slate-300">
+          <div className="flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-indigo-400" />
+            <span>{regularClients.length} cuentas principales</span>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            *Excluye cuentas especiales
+          </span>
         </div>
       </header>
 
-      <div className="px-4 space-y-4">
-        {clientsConfig
-          .filter((c) => c.includeInTotal)
-          .map((c) => (
+      {/* Sección de Cuentas Principales */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1 mb-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Cartera Principal
+          </h2>
+          <span className="text-[11px] font-medium text-slate-400">
+            Toca un cliente para operar
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {regularClients.map((c) => (
             <ClientCard
               key={c.name}
               client={c}
@@ -358,139 +458,219 @@ function Dashboard({ clientsConfig, getSaldo, onSelect, onAddClient }) {
               onClick={onSelect}
             />
           ))}
+        </div>
+      </section>
 
-        {clientsConfig.filter((c) => !c.includeInTotal).length > 0 && (
-          <>
-            <h2 className="text-red-600 font-bold text-xs mt-4 uppercase tracking-wider">
-              Especiales
+      {/* Sección de Cuentas Especiales */}
+      {specialClients.length > 0 && (
+        <section className="mt-7 space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-600 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" /> Cuentas Especiales
             </h2>
-            {clientsConfig
-              .filter((c) => !c.includeInTotal)
-              .map((c) => (
-                <ClientCard
-                  key={c.name}
-                  client={c}
-                  saldo={getSaldo(c.name)}
-                  onClick={onSelect}
-                  special
-                />
-              ))}
-          </>
-        )}
+            <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+              Independientes del total
+            </span>
+          </div>
 
+          <div className="space-y-2.5">
+            {specialClients.map((c) => (
+              <ClientCard
+                key={c.name}
+                client={c}
+                saldo={getSaldo(c.name)}
+                onClick={onSelect}
+                special
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Creación de Nuevo Cliente */}
+      <div className="mt-7">
         {isAdding ? (
           <form
             onSubmit={handleSubmit}
-            className="bg-white p-4 rounded-2xl shadow border border-blue-100 mt-4"
+            className="bg-white p-5 rounded-2xl shadow-lg shadow-slate-200/60 border border-slate-200 transition-all"
           >
-            <h3 className="font-bold text-blue-800 mb-2">Nuevo Cliente</h3>
-
-            <input
-              className="w-full p-2 border rounded mb-2"
-              placeholder="Nombre"
-              value={newClientName}
-              onChange={(e) => setNewClientName(e.target.value)}
-              autoFocus
-            />
-
-            <div className="flex gap-2 mb-2">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-indigo-600" />
+                Registrar Nuevo Cliente
+              </h3>
               <button
                 type="button"
-                onClick={() => setNewClientType('percentage')}
-                className={`flex-1 text-xs p-2 border rounded ${
-                  newClientType === 'percentage'
-                    ? 'bg-yellow-100 border-yellow-500'
-                    : ''
-                }`}
+                onClick={() => {
+                  setIsAdding(false);
+                  setNewClientName('');
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
               >
-                Sencilla (Neyra)
+                <X className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => setNewClientType('multiplier')}
-                className={`flex-1 text-xs p-2 border rounded ${
-                  newClientType === 'multiplier'
-                    ? 'bg-blue-100 border-blue-500'
-                    : ''
-                }`}
-              >
-                Compleja (Adrián)
-              </button>
+            </div>
+
+            <div className="mb-3">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Nombre del Cliente
+              </label>
+              <input
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15 outline-none transition-all"
+                placeholder="Ej. Carlos, María..."
+                value={newClientName}
+                onChange={(e) => setNewClientName(e.target.value)}
+                autoFocus
+              />
+            </div>
+
+            <div className="mb-4">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Modalidad de Cálculo
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setNewClientType('percentage')}
+                  className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${
+                    newClientType === 'percentage'
+                      ? 'bg-indigo-50/70 border-indigo-500 text-indigo-900 shadow-sm'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="text-xs font-bold flex items-center gap-1">
+                    <Percent className="w-3.5 h-3.5 text-indigo-600" />
+                    Porcentaje
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Sencilla (Estilo Neyra)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewClientType('multiplier')}
+                  className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${
+                    newClientType === 'multiplier'
+                      ? 'bg-indigo-50/70 border-indigo-500 text-indigo-900 shadow-sm'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="text-xs font-bold flex items-center gap-1">
+                    <Hash className="w-3.5 h-3.5 text-indigo-600" />
+                    Multiplicador
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Compleja (Estilo Adrián)
+                  </span>
+                </button>
+              </div>
             </div>
 
             <button
               type="submit"
-              className="w-full bg-blue-600 text-white p-2 rounded font-bold"
+              className="w-full bg-slate-900 hover:bg-indigo-600 text-white py-2.5 px-4 rounded-xl font-bold text-sm shadow-md transition-colors"
             >
-              Crear
+              Crear Cuenta de Cliente
             </button>
           </form>
         ) : (
           <button
             onClick={() => setIsAdding(true)}
-            className="w-full py-3 border-2 border-dashed border-blue-200 text-blue-600 rounded-xl font-bold flex justify-center items-center gap-2 mt-4 hover:bg-blue-50"
+            className="w-full py-3.5 px-4 bg-white hover:bg-indigo-50/50 border border-dashed border-slate-300 hover:border-indigo-400 text-slate-700 hover:text-indigo-600 rounded-2xl font-bold text-sm flex justify-center items-center gap-2 shadow-xs transition-all cursor-pointer"
           >
-            <UserPlus className="w-5 h-5" /> Agregar Cliente
+            <UserPlus className="w-4 h-4" /> Agregar Nuevo Cliente
           </button>
         )}
       </div>
     </div>
   );
-}
+});
 
-function ClientCard({ client, saldo, onClick, special }) {
-  const formato = (v) =>
-    new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(v);
+const ClientCard = memo(function ClientCard({
+  client,
+  saldo,
+  onClick,
+  special,
+}) {
+  const isPositive = saldo > 0;
+  const isNegative = saldo < 0;
 
   return (
     <button
       onClick={() => onClick(client)}
-      className={`w-full bg-white p-4 rounded-xl shadow-sm border-l-4 flex justify-between items-center ${
-        special ? 'border-red-500' : 'border-blue-500'
+      className={`group w-full bg-white hover:bg-slate-50/80 p-4 rounded-2xl border transition-all duration-200 flex justify-between items-center cursor-pointer shadow-xs hover:shadow-md ${
+        special
+          ? 'border-amber-200/90 hover:border-amber-400'
+          : 'border-slate-200/80 hover:border-indigo-300'
       }`}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3.5">
         <div
-          className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white ${
-            special ? 'bg-red-500' : 'bg-blue-600'
+          className={`w-11 h-11 rounded-xl flex items-center justify-center font-extrabold text-base shadow-xs transition-transform group-hover:scale-105 ${
+            special
+              ? 'bg-gradient-to-br from-amber-500 to-orange-600 text-white'
+              : 'bg-gradient-to-br from-slate-800 to-indigo-950 text-white'
           }`}
         >
-          {client.name[0]}
+          {client.name[0]?.toUpperCase()}
         </div>
 
         <div className="text-left">
-          <h3 className="font-bold text-gray-800">{client.name}</h3>
-          <span className="text-[10px] text-gray-400 uppercase">
-            {client.tableType === 'percentage' ? 'Sencilla' : 'Compleja'}
-          </span>
+          <h3 className="font-bold text-slate-900 text-base leading-tight group-hover:text-indigo-700 transition-colors">
+            {client.name}
+          </h3>
+          <div className="flex items-center gap-1.5 mt-1">
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md uppercase tracking-wide ${
+                client.tableType === 'percentage'
+                  ? 'bg-slate-100 text-slate-600'
+                  : 'bg-indigo-50 text-indigo-700'
+              }`}
+            >
+              {client.tableType === 'percentage'
+                ? '% Descuento'
+                : '× Multiplicador'}
+            </span>
+          </div>
         </div>
       </div>
 
-      <p
-        className={`font-bold ${saldo > 0 ? 'text-gray-800' : 'text-blue-600'}`}
-      >
-        {formato(saldo)}
-      </p>
+      <div className="flex items-center gap-2.5">
+        <div className="text-right">
+          <p
+            className={`font-extrabold text-base sm:text-lg tabular-nums ${
+              isPositive
+                ? 'text-slate-900'
+                : isNegative
+                ? 'text-emerald-600'
+                : 'text-slate-400'
+            }`}
+          >
+            {formato(saldo)}
+          </p>
+          <span className="text-[10px] font-medium text-slate-400 block">
+            {isPositive ? 'Por cobrar' : isNegative ? 'A favor' : 'Al día'}
+          </span>
+        </div>
+        <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition-all" />
+      </div>
     </button>
   );
-}
+});
 
-function ClientDetail({
+// ==================================================================
+// FORMULARIO AISLADO Y MEMOIZADO (CERO RE-RENDERS EN LA TABLA AL ESCRIBIR)
+// ==================================================================
+const TransactionForm = memo(function TransactionForm({
   clientObj,
-  transactions,
-  saldoTotal,
-  onBack,
-  setSyncStatus,
+  editingTx,
+  onCancelEdit,
+  onSaveNew,
+  onSaveEdit,
 }) {
-  // MEMORIA LOCAL DE LA TASA POR CLIENTE (Persiste incluso tras actualizar o cerrar la App)
-
+  // Memoria local de la tasa por cliente
   const [factor, setFactor] = useState(() => {
     const savedFactor = localStorage.getItem(`factor_${clientObj.name}`);
-
     return savedFactor
       ? savedFactor
       : clientObj.tableType === 'percentage'
@@ -499,318 +679,664 @@ function ClientDetail({
   });
 
   useEffect(() => {
-    localStorage.setItem(`factor_${clientObj.name}`, factor);
-  }, [factor, clientObj.name]);
+    // Solo actualizamos el factor por defecto en localStorage cuando no estamos editando otro registro antiguo
+    if (!editingTx) {
+      localStorage.setItem(`factor_${clientObj.name}`, factor);
+    }
+  }, [factor, clientObj.name, editingTx]);
 
   const [fechaManual, setFechaManual] = useState(
-    new Date().toISOString().split('T')[0]
+    () => new Date().toISOString().split('T')[0]
   );
-
-  // INPUT MODO RÁPIDO UNIVERSAL (Para ingresar uno tras otro dando Enter)
-
   const [fastInput, setFastInput] = useState('');
-
   const fastInputRef = useRef(null);
 
-  const formato = (v) =>
-    new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0,
-    }).format(v);
-
-  const formatoSimple = (v) =>
-    new Intl.NumberFormat('es-CO', {
-      style: 'decimal',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(v);
-
-  // === MAQUINA DEL TIEMPO CON REORDENAMIENTO CRONOLÓGICO Y SALDOS ACUMULADOS ===
-
-  const transactionsToSort = transactions.map((t) => {
-    return {
-      ...t,
-
-      sortKey: `${
-        t.fechaIso || new Date(t.timestamp).toISOString().split('T')[0]
-      }_${t.timestamp}`,
-    };
-  });
-
-  // Ordenar cronológicamente (Viejo arriba, nuevo abajo)
-
-  transactionsToSort.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-
-  // Calcular el saldo histórico acumulado paso a paso fila por fila
-
-  let runningBalance = 0;
-
-  const transactionsWithBalance = transactionsToSort.map((t) => {
-    const valor = t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0);
-
-    runningBalance += valor;
-
-    return { ...t, saldoAcumulado: runningBalance, valorReal: valor };
-  });
-
-  // INVERTIR: Para visualización, lo más nuevo que ingresaste aparecerá de PRIMERO (Arriba de la tabla)
-
-  const displayTransactions = [...transactionsWithBalance].reverse();
-
-  // Función Rápida Universal
-
-  const handleFastEnter = async (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-
-      if (!fastInput) return;
-
-      setSyncStatus('syncing');
-
-      const val = parseFloat(fastInput);
-
-      const isAbono = val < 0;
-
-      const absVal = Math.abs(val);
-
-      const f = parseFloat(factor) || 0;
-
-      const tipoOp = isAbono ? 'abono' : 'venta';
-
-      let pesosCalc = 0;
-
-      if (!isAbono) {
-        if (clientObj.tableType === 'percentage') {
-          // Tabla Sencilla (Neyra): Descontar el porcentaje de forma rápida
-
-          pesosCalc = absVal * (1 - f / 100);
-        } else {
-          // Tabla Compleja (Adrián/Andrés): Multiplicar por la tasa
-
-          pesosCalc = absVal * f;
-        }
+  // Cuando el usuario pulsa "Editar (Lápiz)" en una fila, subimos sus datos al formulario
+  useEffect(() => {
+    if (editingTx) {
+      setFechaManual(resolveFechaIso(editingTx));
+      if (editingTx.tasa !== undefined && editingTx.tasa !== null) {
+        setFactor(String(editingTx.tasa));
+      }
+      if (editingTx.tipo === 'abono') {
+        const abonoVal =
+          editingTx.valorAbono || Math.abs(editingTx.valorReal) || 0;
+        setFastInput(String(-Math.abs(abonoVal)));
+      } else {
+        const ventaVal = editingTx.monto ?? editingTx.pesos ?? 0;
+        setFastInput(String(ventaVal));
       }
 
-      const desc = isAbono ? 'Abono' : 'Divisa';
-
-      await saveToDb(
-        tipoOp,
-        isAbono ? 0 : absVal,
-        f,
-        pesosCalc,
-        isAbono ? absVal : 0,
-        desc
-      );
-
-      setFastInput('');
-
-      // Devolver foco automáticamente a la casilla de entrada rápida
-
       setTimeout(() => {
-        if (fastInputRef.current) fastInputRef.current.focus();
-      }, 10);
+        if (fastInputRef.current) {
+          fastInputRef.current.focus();
+          fastInputRef.current.select();
+        }
+      }, 30);
+    } else {
+      const savedFactor = localStorage.getItem(`factor_${clientObj.name}`);
+      if (savedFactor) setFactor(savedFactor);
+      setFastInput('');
     }
-  };
+  }, [editingTx, clientObj.name]);
 
-  const saveToDb = async (tipoOp, m, f, pesosCalc, valAbono, desc) => {
-    const [year, month, day] = fechaManual.split('-');
+  // Vista previa instantánea y ligera del cálculo mientras escribe (solo re-renderiza este pequeño formulario)
+  const livePreview = useMemo(() => {
+    if (!fastInput || fastInput === '-' || isNaN( Number(fastInput) )) {
+      return null;
+    }
+    const val = parseFloat(fastInput);
+    if (!val) return null;
+    const isAbono = val < 0;
+    const absVal = Math.abs(val);
+    const f = parseFloat(factor) || 0;
 
-    const fechaLegible = `${day}/${month}/${year}`;
+    if (isAbono) {
+      return {
+        isAbono: true,
+        label: 'Abono a cuenta',
+        resultPesos: -absVal,
+      };
+    }
 
-    const nueva = {
-      cliente: clientObj.name,
-      tipo: tipoOp,
+    const pesosCalc =
+      clientObj.tableType === 'percentage'
+        ? absVal * (1 - f / 100)
+        : absVal * f;
 
-      fecha: fechaLegible,
-      fechaIso: fechaManual,
-
-      hora: new Date().toLocaleTimeString('es-CO', {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-
-      timestamp: Date.now(),
-
-      descripcion: desc,
-      monto: m,
-      tasa: f,
-      pesos: pesosCalc,
-      valorAbono: valAbono,
-
-      tableType: clientObj.tableType,
+    return {
+      isAbono: false,
+      label:
+        clientObj.tableType === 'percentage'
+          ? `Divisa (${formatoSimple(absVal)} con -${f}%)`
+          : `Divisa (${formatoSimple(absVal)} × ${f})`,
+      resultPesos: pesosCalc,
     };
+  }, [fastInput, factor, clientObj.tableType]);
 
-    try {
-      await addDoc(
-        collection(db, 'users', SHARED_ACCOUNT_ID, 'transactions'),
-        nueva
-      );
-    } catch (e) {
-      alert('Error al guardar');
+  const executeSubmit = async () => {
+    if (!fastInput || fastInput === '-') return;
+    const val = parseFloat(fastInput);
+    if (isNaN(val) || val === 0) return;
+
+    const isAbono = val < 0;
+    const absVal = Math.abs(val);
+    const f = parseFloat(factor) || 0;
+    const tipoOp = isAbono ? 'abono' : 'venta';
+
+    let pesosCalc = 0;
+    if (!isAbono) {
+      if (clientObj.tableType === 'percentage') {
+        // Tabla Sencilla (Neyra): Descontar el porcentaje de forma rápida
+        pesosCalc = absVal * (1 - f / 100);
+      } else {
+        // Tabla Compleja (Adrián/Andrés): Multiplicar por la tasa
+        pesosCalc = absVal * f;
+      }
+    }
+
+    const desc = isAbono ? 'Abono' : 'Divisa';
+    const montoVal = isAbono ? 0 : absVal;
+    const abonoVal = isAbono ? absVal : 0;
+
+    // Limpiar input inmediatamente para sensación instantánea (0 lag)
+    setFastInput('');
+
+    if (editingTx) {
+      await onSaveEdit(editingTx.id, {
+        tipoOp,
+        monto: montoVal,
+        tasa: f,
+        pesosCalc,
+        valAbono: abonoVal,
+        desc,
+        fechaManual,
+      });
+    } else {
+      await onSaveNew({
+        tipoOp,
+        monto: montoVal,
+        tasa: f,
+        pesosCalc,
+        valAbono: abonoVal,
+        desc,
+        fechaManual,
+      });
+    }
+
+    setTimeout(() => {
+      if (fastInputRef.current) fastInputRef.current.focus();
+    }, 10);
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      executeSubmit();
+    } else if (e.key === 'Escape' && editingTx) {
+      e.preventDefault();
+      onCancelEdit();
     }
   };
 
-  const eliminar = async (id) => {
-    if (window.confirm('¿Borrar registro? Se recalcularán los saldos.'))
-      await deleteDoc(doc(db, 'users', SHARED_ACCOUNT_ID, 'transactions', id));
-  };
+  const isEditing = Boolean(editingTx);
 
   return (
-    <div className="pb-20 bg-gray-50 min-h-screen">
-      {/* Cabecera Tricolor Bandera de Venezuela */}
+    <div
+      className={`rounded-3xl p-5 sm:p-6 shadow-xl transition-all duration-200 mb-6 border ${
+        isEditing
+          ? 'bg-amber-50/60 border-amber-300 shadow-amber-900/5 ring-2 ring-amber-400/30'
+          : 'bg-white border-slate-200/90 shadow-slate-900/5'
+      }`}
+    >
+      {/* Cabecera del Formulario */}
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full ${
+              isEditing
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'bg-indigo-600 text-white shadow-xs'
+            }`}
+          >
+            {isEditing ? (
+              <>
+                <Pencil className="w-3 h-3" /> Editando Registro
+              </>
+            ) : (
+              <>
+                <Zap className="w-3 h-3 text-amber-300 fill-current" /> Modo
+                Rápido Instantáneo
+              </>
+            )}
+          </span>
+        </div>
 
-      <div className="bg-gradient-to-r from-yellow-400 via-blue-600 to-red-600 p-1 shadow sticky top-0 z-10">
-        <div className="bg-white p-3">
-          <div className="flex justify-between items-center mb-2">
-            <div className="flex gap-2 items-center">
-              <button onClick={onBack}>
-                <Users className="text-blue-700 w-5 h-5" />
-              </button>
-              <h2 className="font-bold text-lg">{clientObj.name}</h2>
-            </div>
+        {isEditing ? (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-rose-600 bg-white hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" /> Cancelar
+          </button>
+        ) : (
+          <span className="text-[11px] font-medium text-slate-400">
+            Enter para guardar
+          </span>
+        )}
+      </div>
+
+      {/* Controles de Fecha y Tasa / Porcentaje */}
+      <div className="grid grid-cols-12 gap-3 mb-4">
+        <div className="col-span-7 sm:col-span-8">
+          <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+            Fecha de Operación
+          </label>
+          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/90 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-3 focus-within:ring-indigo-500/15 rounded-xl px-3 py-2.5 transition-all">
+            <Calendar className="w-4 h-4 text-indigo-500 shrink-0" />
+            <input
+              type="date"
+              value={fechaManual}
+              onChange={(e) => setFechaManual(e.target.value)}
+              className="bg-transparent w-full outline-none font-bold text-slate-800 text-sm"
+            />
           </div>
+        </div>
 
-          <div className="flex justify-between bg-blue-50 p-3 rounded-lg">
-            <span className="font-bold text-blue-800 text-sm">DEBE:</span>
-            <span className="font-bold text-2xl text-blue-700">
-              {formato(saldoTotal)}
+        <div className="col-span-5 sm:col-span-4">
+          <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+            {clientObj.tableType === 'percentage' ? '% Descuento' : 'Tasa (×)'}
+          </label>
+          <div className="relative flex items-center bg-slate-50 border border-slate-200/90 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-3 focus-within:ring-indigo-500/15 rounded-xl px-3 py-2 transition-all">
+            <input
+              type="number"
+              step="any"
+              value={factor}
+              onChange={(e) => setFactor(e.target.value)}
+              className="w-full bg-transparent text-center font-extrabold text-lg text-indigo-700 outline-none tabular-nums"
+            />
+            <span className="text-xs font-bold text-slate-400 select-none">
+              {clientObj.tableType === 'percentage' ? '%' : '×'}
             </span>
           </div>
         </div>
       </div>
 
-      <div className="p-4 max-w-md mx-auto">
-        {/* INPUT RÁPIDO UNIVERSAL */}
+      {/* Input Principal de Monto */}
+      <div className="relative">
+        <input
+          ref={fastInputRef}
+          type="number"
+          step="any"
+          value={fastInput}
+          onChange={(e) => setFastInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Escribe monto o -abono..."
+          className={`w-full py-4 px-4 text-2xl sm:text-3xl font-extrabold text-center rounded-2xl outline-none transition-all tabular-nums placeholder:text-slate-300 placeholder:font-semibold placeholder:text-lg ${
+            isEditing
+              ? 'bg-white border-2 border-amber-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 text-slate-900'
+              : 'bg-slate-50 focus:bg-white border-2 border-slate-200 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-600/15 text-slate-900'
+          }`}
+          autoFocus
+        />
 
-        <div className="bg-white p-4 rounded-xl shadow-lg border-2 border-indigo-100 mb-6 relative overflow-hidden">
-          <div className="absolute top-0 right-0 bg-red-600 px-3 py-1 rounded-bl-lg shadow-md">
-            <span className="text-[10px] font-bold text-white uppercase tracking-widest flex items-center gap-1">
-              <Zap className="w-3 h-3 text-yellow-300 fill-current" /> MODO
-              RÁPIDO
+        {/* Vista Previa Dinámica en Tiempo Real */}
+        {livePreview && (
+          <div
+            className={`mt-2.5 px-3.5 py-2 rounded-xl flex items-center justify-between text-xs font-semibold border ${
+              livePreview.isAbono
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-indigo-50/80 border-indigo-200/80 text-indigo-900'
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              {livePreview.isAbono ? (
+                <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <ArrowUpRight className="w-4 h-4 text-indigo-600" />
+              )}
+              {livePreview.label}
+            </span>
+            <span className="font-extrabold tabular-nums">
+              {formato(livePreview.resultPesos)}
             </span>
           </div>
+        )}
 
-          <div className="flex gap-3 mb-4 mt-6">
-            <div className="flex-1">
-              <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">
-                Fecha
-              </label>
+        {/* Botón de Acción Directa (útil en móvil y escritorio además de Enter) */}
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={executeSubmit}
+            className={`w-full py-3 px-4 rounded-xl font-bold text-sm text-white shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              isEditing
+                ? 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
+                : 'bg-slate-900 hover:bg-indigo-600 shadow-slate-900/10'
+            }`}
+          >
+            <Check className="w-4 h-4" />
+            {isEditing
+              ? 'Guardar Cambios en Registro'
+              : 'Registrar Operación (Enter)'}
+          </button>
+        </div>
 
-              <div className="flex items-center gap-2 bg-gray-50 border rounded-lg p-2">
-                <Calendar className="w-4 h-4 text-indigo-400" />
-                <input
-                  type="date"
-                  value={fechaManual}
-                  onChange={(e) => setFechaManual(e.target.value)}
-                  className="bg-transparent w-full outline-none font-bold text-gray-700 text-sm"
-                />
-              </div>
-            </div>
+        <p className="mt-2.5 text-center text-[11px] text-slate-400 font-medium">
+          Tip: Ingresa número positivo para{' '}
+          <strong className="text-slate-600">Divisa</strong> o negativo{' '}
+          <strong className="text-emerald-600">(-monto)</strong> para{' '}
+          <strong className="text-emerald-600">Abono</strong>.
+        </p>
+      </div>
+    </div>
+  );
+});
 
-            <div className="w-24">
-              <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">
-                {clientObj.tableType === 'percentage' ? '% (Desc)' : 'Tasa'}
-              </label>
+// ==================================================================
+// FILA Y TABLA MEMOIZADAS (EVITA RE-RENDERIZAR LA TABLA)
+// ==================================================================
+const TransactionRow = memo(function TransactionRow({
+  t,
+  tableType,
+  isBeingEdited,
+  onEdit,
+  onDelete,
+}) {
+  const isVenta = t.tipo === 'venta';
+  const fechaCorta = useMemo(() => {
+    if (!t.fecha) return '';
+    const parts = t.fecha.split('/');
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : t.fecha;
+  }, [t.fecha]);
 
-              <input
-                type="number"
-                value={factor}
-                onChange={(e) => setFactor(e.target.value)}
-                className="w-full p-2 bg-gray-50 border rounded-lg text-center font-bold text-xl text-indigo-700 outline-none focus:border-indigo-500"
-              />
-            </div>
+  return (
+    <tr
+      className={`transition-colors ${
+        isBeingEdited
+          ? 'bg-amber-50/90 ring-1 ring-inset ring-amber-300'
+          : 'hover:bg-slate-50/90'
+      }`}
+    >
+      {/* Fecha y Tipo */}
+      <td className="py-3.5 pl-4 pr-2 whitespace-nowrap">
+        <div className="flex items-center gap-2">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isVenta ? 'bg-indigo-500' : 'bg-emerald-500'
+            }`}
+          />
+          <div>
+            <span className="font-bold text-slate-800 text-xs sm:text-sm block tabular-nums">
+              {fechaCorta}
+            </span>
+            <span
+              className={`text-[10px] font-semibold uppercase tracking-wide ${
+                isVenta ? 'text-slate-400' : 'text-emerald-600'
+              }`}
+            >
+              {t.descripcion}
+            </span>
           </div>
+        </div>
+      </td>
 
-          <div className="relative">
-            <input
-              ref={fastInputRef}
-              type="number"
-              value={fastInput}
-              onChange={(e) => setFastInput(e.target.value)}
-              onKeyDown={handleFastEnter}
-              placeholder="0"
-              className="w-full p-4 text-3xl font-black text-center border-4 border-indigo-500 rounded-xl focus:ring-4 focus:ring-indigo-200 outline-none shadow-inner text-gray-800 placeholder:text-gray-200"
-              autoFocus
-            />
+      {/* Divisa y Tasa */}
+      <td className="py-3.5 px-2.5 text-right whitespace-nowrap tabular-nums">
+        {isVenta ? (
+          <div>
+            <span className="font-mono font-semibold text-slate-700 text-xs sm:text-sm">
+              {formatoSimple(t.monto)}
+            </span>
+            <span className="block text-[10px] font-mono text-slate-400">
+              {tableType === 'percentage' ? `-${t.tasa}%` : `×${t.tasa}`}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-slate-300 font-mono">—</span>
+        )}
+      </td>
 
-            <div className="mt-2 text-center text-[10px] text-gray-400 font-medium">
-              Tip: Usa negativo (-) para abonos. Todo se ordena por Fecha.
+      {/* Pesos */}
+      <td
+        className={`py-3.5 px-2.5 text-right font-bold text-xs sm:text-sm whitespace-nowrap tabular-nums ${
+          isVenta ? 'text-slate-800' : 'text-emerald-600'
+        }`}
+      >
+        {formato(t.valorReal)}
+      </td>
+
+      {/* Acumulado */}
+      <td className="py-3.5 px-3 text-right font-extrabold text-xs sm:text-sm text-indigo-950 bg-indigo-50/45 border-l border-indigo-100/80 whitespace-nowrap tabular-nums">
+        {formato(t.saldoAcumulado)}
+      </td>
+
+      {/* Acciones: Editar (Lápiz) + Eliminar (Basurero) */}
+      <td className="py-3.5 pl-2 pr-3 text-right whitespace-nowrap">
+        <div className="inline-flex items-center justify-end gap-1">
+          <button
+            type="button"
+            onClick={() => onEdit(t)}
+            title="Editar registro"
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              isBeingEdited
+                ? 'bg-amber-500 text-white'
+                : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+            }`}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(t.id)}
+            title="Eliminar registro"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+// ==================================================================
+// DETALLE DEL CLIENTE Y ESTADO DE CUENTA
+// ==================================================================
+function ClientDetail({
+  clientObj,
+  transactions,
+  saldoTotal,
+  onBack,
+  setSyncStatus,
+}) {
+  const [editingTx, setEditingTx] = useState(null);
+  const topContainerRef = useRef(null);
+
+  // === MAQUINA DEL TIEMPO MEMOIZADA CON REORDENAMIENTO CRONOLÓGICO Y SALDOS ACUMULADOS ===
+  const displayTransactions = useMemo(() => {
+    const transactionsToSort = transactions.map((t) => ({
+      ...t,
+      sortKey: `${
+        t.fechaIso || new Date(t.timestamp).toISOString().split('T')[0]
+      }_${t.timestamp}`,
+    }));
+
+    // Ordenar cronológicamente (Viejo arriba, nuevo abajo)
+    transactionsToSort.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    // Calcular el saldo histórico acumulado paso a paso fila por fila
+    let runningBalance = 0;
+    const transactionsWithBalance = transactionsToSort.map((t) => {
+      const valor = t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0);
+      runningBalance += valor;
+      return { ...t, saldoAcumulado: runningBalance, valorReal: valor };
+    });
+
+    // INVERTIR: Para visualización, lo más nuevo que ingresaste aparecerá de PRIMERO
+    return [...transactionsWithBalance].reverse();
+  }, [transactions]);
+
+  // Guardar nuevo registro en Firestore
+  const handleSaveNew = useCallback(
+    async ({ tipoOp, monto, tasa, pesosCalc, valAbono, desc, fechaManual }) => {
+      setSyncStatus('syncing');
+      const [year, month, day] = fechaManual.split('-');
+      const fechaLegible = `${day}/${month}/${year}`;
+
+      const nueva = {
+        cliente: clientObj.name,
+        tipo: tipoOp,
+        fecha: fechaLegible,
+        fechaIso: fechaManual,
+        hora: new Date().toLocaleTimeString('es-CO', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        timestamp: Date.now(),
+        descripcion: desc,
+        monto,
+        tasa,
+        pesos: pesosCalc,
+        valorAbono: valAbono,
+        tableType: clientObj.tableType,
+      };
+
+      try {
+        await addDoc(
+          collection(db, 'users', SHARED_ACCOUNT_ID, 'transactions'),
+          nueva
+        );
+      } catch {
+        alert('Error al guardar');
+      }
+    },
+    [clientObj.name, clientObj.tableType, setSyncStatus]
+  );
+
+  // Actualizar registro existente en Firestore (Función Modificar / Editar)
+  const handleSaveEdit = useCallback(
+    async (
+      id,
+      { tipoOp, monto, tasa, pesosCalc, valAbono, desc, fechaManual }
+    ) => {
+      setSyncStatus('syncing');
+      const [year, month, day] = fechaManual.split('-');
+      const fechaLegible = `${day}/${month}/${year}`;
+
+      try {
+        await updateDoc(
+          doc(db, 'users', SHARED_ACCOUNT_ID, 'transactions', id),
+          {
+            tipo: tipoOp,
+            fecha: fechaLegible,
+            fechaIso: fechaManual,
+            descripcion: desc,
+            monto,
+            tasa,
+            pesos: pesosCalc,
+            valorAbono: valAbono,
+            tableType: clientObj.tableType,
+          }
+        );
+        setEditingTx(null);
+      } catch {
+        alert('Error al actualizar el registro');
+      }
+    },
+    [clientObj.tableType, setSyncStatus]
+  );
+
+  const handleSelectEdit = useCallback((tx) => {
+    setEditingTx(tx);
+    if (topContainerRef.current) {
+      topContainerRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingTx(null);
+  }, []);
+
+  const eliminar = useCallback(
+    async (id) => {
+      if (window.confirm('¿Borrar registro? Se recalcularán los saldos.')) {
+        setSyncStatus('syncing');
+        if (editingTx && editingTx.id === id) {
+          setEditingTx(null);
+        }
+        await deleteDoc(doc(db, 'users', SHARED_ACCOUNT_ID, 'transactions', id));
+      }
+    },
+    [editingTx, setSyncStatus]
+  );
+
+  return (
+    <div ref={topContainerRef} className="min-h-screen bg-slate-50 pb-20">
+      {/* Barra Superior Sticky con Glassmorphism */}
+      <div className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
+        <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 hover:text-indigo-600 bg-slate-100/80 hover:bg-indigo-50 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Clientes</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+              {clientObj.tableType === 'percentage'
+                ? 'Tabla %'
+                : 'Tabla Multiplicador'}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
+              {clientObj.name[0]?.toUpperCase()}
             </div>
           </div>
         </div>
+      </div>
 
-        {/* TABLA ESTILO EXCEL */}
-
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs md:text-sm">
-              <thead className="bg-gray-100 text-gray-600 font-bold uppercase border-b border-gray-300">
-                <tr>
-                  <th className="p-3 text-left">Fecha</th>
-
-                  <th className="p-3 text-right text-gray-400">Divisa</th>
-
-                  <th className="p-3 text-right">Pesos</th>
-
-                  <th className="p-3 text-right bg-blue-100 text-blue-900 border-l border-blue-200">
-                    Acumulado
-                  </th>
-
-                  <th className="p-3 w-6"></th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-gray-100">
-                {displayTransactions.map((t, index) => (
-                  <tr
-                    key={t.id}
-                    className={index % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}
-                  >
-                    <td className="p-3 text-gray-600 font-medium whitespace-nowrap">
-                      {t.fecha.split('/')[0]}/{t.fecha.split('/')[1]}
-                      <span className="block text-[9px] text-gray-400 font-normal">
-                        {t.descripcion}
-                      </span>
-                    </td>
-
-                    <td className="p-3 text-right text-gray-500 font-mono text-[11px]">
-                      {t.tipo === 'venta' ? formatoSimple(t.monto) : '-'}
-
-                      {t.tipo === 'venta' && (
-                        <span className="block text-[8px] text-gray-300">
-                          {clientObj.tableType === 'percentage'
-                            ? `-${t.tasa}%`
-                            : `x${t.tasa}`}
-                        </span>
-                      )}
-                    </td>
-
-                    <td
-                      className={`p-3 text-right font-bold ${
-                        t.tipo === 'venta' ? 'text-gray-800' : 'text-green-600'
-                      }`}
-                    >
-                      {formato(t.valorReal)}
-                    </td>
-
-                    <td className="p-3 text-right font-black text-blue-800 bg-blue-50/30 border-l border-blue-100">
-                      {formato(t.saldoAcumulado)}
-                    </td>
-
-                    <td className="p-3 text-center">
-                      <button
-                        onClick={() => eliminar(t.id)}
-                        className="text-gray-300 hover:text-red-400 p-1 mt-1 -mr-2"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="max-w-lg mx-auto px-4 pt-5">
+        {/* Tarjeta Resumen del Cliente */}
+        <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-5 sm:p-6 shadow-xl shadow-slate-900/10 mb-6 border border-slate-800 relative overflow-hidden">
+          <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300 block">
+                Estado de Cuenta
+              </span>
+              <h2 className="text-2xl font-extrabold text-white tracking-tight">
+                {clientObj.name}
+              </h2>
+            </div>
+            <div className="text-right">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                Movimientos
+              </span>
+              <span className="text-sm font-bold text-slate-200 tabular-nums">
+                {displayTransactions.length} reg.
+              </span>
+            </div>
           </div>
+
+          <div className="pt-3.5 border-t border-white/10 flex items-baseline justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              Saldo Pendiente (Debe):
+            </span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-emerald-400 tabular-nums">
+              {formato(saldoTotal)}
+            </span>
+          </div>
+        </div>
+
+        {/* Formulario Aislado de Alto Rendimiento (Crear y Editar) */}
+        <TransactionForm
+          clientObj={clientObj}
+          editingTx={editingTx}
+          onCancelEdit={handleCancelEdit}
+          onSaveNew={handleSaveNew}
+          onSaveEdit={handleSaveEdit}
+        />
+
+        {/* Tabla de Movimientos e Historial Acumulado */}
+        <div className="bg-white rounded-3xl border border-slate-200/90 overflow-hidden shadow-md shadow-slate-200/50">
+          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-indigo-600" />
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Historial y Acumulado
+              </h3>
+            </div>
+            <span className="text-[11px] font-medium text-slate-400">
+              Recientes primero
+            </span>
+          </div>
+
+          {displayTransactions.length === 0 ? (
+            <div className="p-10 text-center">
+              <p className="text-sm font-semibold text-slate-400">
+                Aún no hay registros para {clientObj.name}.
+              </p>
+              <p className="text-xs text-slate-400 mt-1">
+                Usa el cuadro superior para ingresar el primer movimiento.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-slate-100/80 text-slate-500 font-bold text-[10px] sm:text-[11px] uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 pl-4 pr-2 text-left">Fecha</th>
+                    <th className="py-3 px-2.5 text-right">Divisa</th>
+                    <th className="py-3 px-2.5 text-right">Pesos</th>
+                    <th className="py-3 px-3 text-right bg-indigo-50/70 text-indigo-950 border-l border-indigo-100">
+                      Acumulado
+                    </th>
+                    <th className="py-3 pl-2 pr-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {displayTransactions.map((t) => (
+                    <TransactionRow
+                      key={t.id}
+                      t={t}
+                      tableType={clientObj.tableType}
+                      isBeingEdited={editingTx?.id === t.id}
+                      onEdit={handleSelectEdit}
+                      onDelete={eliminar}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </div>
