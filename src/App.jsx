@@ -107,6 +107,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [clientsConfig, setClientsConfig] = useState([]);
+  const [clientsRates, setClientsRates] = useState({});
   const [view, setView] = useState('dashboard');
   const [selectedClient, setSelectedClient] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -166,10 +167,14 @@ export default function App() {
       configRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          const data = docSnap.data().list || [];
+          const docData = docSnap.data() || {};
+          const data = docData.list || [];
           setClientsConfig(data.length < 3 ? defaultClients : data);
+          if (docData.rates && typeof docData.rates === 'object') {
+            setClientsRates(docData.rates);
+          }
         } else {
-          setDoc(configRef, { list: defaultClients });
+          setDoc(configRef, { list: defaultClients, rates: {} });
           setClientsConfig(defaultClients);
         }
       },
@@ -243,10 +248,33 @@ export default function App() {
 
       await setDoc(
         doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'clients_v5_tricolor'),
-        { list: newList }
+        { list: newList },
+        { merge: true }
       );
     },
     [clientsConfig]
+  );
+
+  // Guardar tasa globalmente en Firestore para sincronizar entre computador y celular
+  const updateClientRateGlobal = useCallback(
+    async (clientName, newRateValue) => {
+      if (!clientName) return;
+      try {
+        localStorage.setItem(`factor_${clientName}`, String(newRateValue));
+        await setDoc(
+          doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'clients_v5_tricolor'),
+          {
+            rates: {
+              [clientName]: String(newRateValue),
+            },
+          },
+          { merge: true }
+        );
+      } catch (e) {
+        console.error('Error al sincronizar tasa:', e);
+      }
+    },
+    []
   );
 
   const handleSelectClient = useCallback((c) => {
@@ -339,6 +367,8 @@ export default function App() {
       ) : (
         <ClientDetail
           clientObj={selectedClient}
+          globalRate={clientsRates[selectedClient.name]}
+          onUpdateGlobalRate={updateClientRateGlobal}
           transactions={clientTransactions}
           saldoTotal={getSaldoCliente(selectedClient.name)}
           onBack={handleBackToDashboard}
@@ -386,7 +416,7 @@ const Dashboard = memo(function Dashboard({
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-5 sm:pt-8">
+    <div className="max-w-xl mx-auto px-4 pt-5 sm:pt-8">
       {/* Tarjeta Principal de Balance Global */}
       <header className="relative rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-6 sm:p-7 shadow-2xl shadow-slate-900/15 border border-slate-800 overflow-hidden mb-7">
         {/* Efectos de luz de fondo */}
@@ -663,27 +693,83 @@ const ClientCard = memo(function ClientCard({
 // ==================================================================
 const TransactionForm = memo(function TransactionForm({
   clientObj,
+  globalRate,
+  onUpdateGlobalRate,
   editingTx,
   onCancelEdit,
   onSaveNew,
   onSaveEdit,
 }) {
-  // Memoria local de la tasa por cliente
+  const defaultClientRate =
+    clientObj.tableType === 'percentage' ? '6' : '10';
+
+  // Inicializar con tasa global de Firestore, o respaldo local, o valor por defecto
   const [factor, setFactor] = useState(() => {
+    if (globalRate !== undefined && globalRate !== null && globalRate !== '') {
+      return String(globalRate);
+    }
     const savedFactor = localStorage.getItem(`factor_${clientObj.name}`);
-    return savedFactor
-      ? savedFactor
-      : clientObj.tableType === 'percentage'
-      ? '6'
-      : '10';
+    return savedFactor ? savedFactor : defaultClientRate;
   });
 
+  const isTypingFactorRef = useRef(false);
+  const debounceRateTimerRef = useRef(null);
+
+  // Sincronizar cuando llega un cambio de tasa desde la nube (ej. cambiado en otro dispositivo)
   useEffect(() => {
-    // Solo actualizamos el factor por defecto en localStorage cuando no estamos editando otro registro antiguo
-    if (!editingTx) {
-      localStorage.setItem(`factor_${clientObj.name}`, factor);
+    if (
+      !editingTx &&
+      !isTypingFactorRef.current &&
+      globalRate !== undefined &&
+      globalRate !== null &&
+      globalRate !== ''
+    ) {
+      setFactor(String(globalRate));
+      localStorage.setItem(`factor_${clientObj.name}`, String(globalRate));
     }
-  }, [factor, clientObj.name, editingTx]);
+  }, [globalRate, clientObj.name, editingTx]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRateTimerRef.current) {
+        clearTimeout(debounceRateTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleFactorChange = (e) => {
+    const newVal = e.target.value;
+    setFactor(newVal);
+
+    // Si no estamos editando una fila histórica, sincronizamos la tasa globalmente con debounce
+    if (!editingTx) {
+      isTypingFactorRef.current = true;
+      localStorage.setItem(`factor_${clientObj.name}`, newVal);
+
+      if (debounceRateTimerRef.current) {
+        clearTimeout(debounceRateTimerRef.current);
+      }
+
+      debounceRateTimerRef.current = setTimeout(() => {
+        isTypingFactorRef.current = false;
+        if (newVal !== '' && !isNaN(Number(newVal))) {
+          onUpdateGlobalRate(clientObj.name, newVal);
+        }
+      }, 450);
+    }
+  };
+
+  const handleFactorBlur = () => {
+    if (!editingTx) {
+      if (debounceRateTimerRef.current) {
+        clearTimeout(debounceRateTimerRef.current);
+      }
+      isTypingFactorRef.current = false;
+      if (factor !== '' && !isNaN(Number(factor))) {
+        onUpdateGlobalRate(clientObj.name, factor);
+      }
+    }
+  };
 
   const [fechaManual, setFechaManual] = useState(
     () => new Date().toISOString().split('T')[0]
@@ -714,15 +800,19 @@ const TransactionForm = memo(function TransactionForm({
         }
       }, 30);
     } else {
-      const savedFactor = localStorage.getItem(`factor_${clientObj.name}`);
-      if (savedFactor) setFactor(savedFactor);
+      const rateToRestore =
+        globalRate !== undefined && globalRate !== null && globalRate !== ''
+          ? String(globalRate)
+          : localStorage.getItem(`factor_${clientObj.name}`) ||
+            defaultClientRate;
+      setFactor(rateToRestore);
       setFastInput('');
     }
-  }, [editingTx, clientObj.name]);
+  }, [editingTx, clientObj.name, globalRate, defaultClientRate]);
 
   // Vista previa instantánea y ligera del cálculo mientras escribe (solo re-renderiza este pequeño formulario)
   const livePreview = useMemo(() => {
-    if (!fastInput || fastInput === '-' || isNaN( Number(fastInput) )) {
+    if (!fastInput || fastInput === '-' || isNaN(Number(fastInput))) {
       return null;
     }
     const val = parseFloat(fastInput);
@@ -793,6 +883,10 @@ const TransactionForm = memo(function TransactionForm({
         fechaManual,
       });
     } else {
+      // Asegurar que la tasa usada quede persistida globalmente
+      if (factor !== '' && !isNaN(Number(factor))) {
+        onUpdateGlobalRate(clientObj.name, factor);
+      }
       await onSaveNew({
         tipoOp,
         monto: montoVal,
@@ -893,7 +987,8 @@ const TransactionForm = memo(function TransactionForm({
               type="number"
               step="any"
               value={factor}
-              onChange={(e) => setFactor(e.target.value)}
+              onChange={handleFactorChange}
+              onBlur={handleFactorBlur}
               className="w-full bg-transparent text-center font-extrabold text-lg text-indigo-700 outline-none tabular-nums"
             />
             <span className="text-xs font-bold text-slate-400 select-none">
@@ -999,19 +1094,19 @@ const TransactionRow = memo(function TransactionRow({
       }`}
     >
       {/* Fecha y Tipo */}
-      <td className="py-3.5 pl-4 pr-2 whitespace-nowrap">
-        <div className="flex items-center gap-2">
+      <td className="py-3 pl-3 sm:pl-4 pr-1.5 whitespace-nowrap">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
+            className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
               isVenta ? 'bg-indigo-500' : 'bg-emerald-500'
             }`}
           />
           <div>
-            <span className="font-bold text-slate-800 text-xs sm:text-sm block tabular-nums">
+            <span className="font-bold text-slate-800 text-[11px] sm:text-xs md:text-sm block tabular-nums leading-tight">
               {fechaCorta}
             </span>
             <span
-              className={`text-[10px] font-semibold uppercase tracking-wide ${
+              className={`text-[9px] sm:text-[10px] font-semibold uppercase tracking-wide block leading-tight ${
                 isVenta ? 'text-slate-400' : 'text-emerald-600'
               }`}
             >
@@ -1022,13 +1117,13 @@ const TransactionRow = memo(function TransactionRow({
       </td>
 
       {/* Divisa y Tasa */}
-      <td className="py-3.5 px-2.5 text-right whitespace-nowrap tabular-nums">
+      <td className="py-3 px-1.5 sm:px-2.5 text-right whitespace-nowrap tabular-nums">
         {isVenta ? (
           <div>
-            <span className="font-mono font-semibold text-slate-700 text-xs sm:text-sm">
+            <span className="font-mono font-semibold text-slate-700 text-[11px] sm:text-xs md:text-sm leading-tight block">
               {formatoSimple(t.monto)}
             </span>
-            <span className="block text-[10px] font-mono text-slate-400">
+            <span className="block text-[9px] sm:text-[10px] font-mono text-slate-400 leading-tight">
               {tableType === 'percentage' ? `-${t.tasa}%` : `×${t.tasa}`}
             </span>
           </div>
@@ -1039,21 +1134,21 @@ const TransactionRow = memo(function TransactionRow({
 
       {/* Pesos */}
       <td
-        className={`py-3.5 px-2.5 text-right font-bold text-xs sm:text-sm whitespace-nowrap tabular-nums ${
+        className={`py-3 px-1.5 sm:px-2.5 text-right font-bold text-[11px] sm:text-xs md:text-sm whitespace-nowrap tabular-nums ${
           isVenta ? 'text-slate-800' : 'text-emerald-600'
         }`}
       >
         {formato(t.valorReal)}
       </td>
 
-      {/* Acumulado */}
-      <td className="py-3.5 px-3 text-right font-extrabold text-xs sm:text-sm text-indigo-950 bg-indigo-50/45 border-l border-indigo-100/80 whitespace-nowrap tabular-nums">
+      {/* Acumulado (Completo y Centrado sin recortes) */}
+      <td className="py-3 px-2.5 sm:px-4 text-center font-extrabold text-[11px] sm:text-xs md:text-sm text-indigo-950 bg-indigo-50/50 border-x border-indigo-100/80 whitespace-nowrap tabular-nums min-w-[110px] sm:min-w-[135px]">
         {formato(t.saldoAcumulado)}
       </td>
 
       {/* Acciones: Editar (Lápiz) + Eliminar (Basurero) */}
-      <td className="py-3.5 pl-2 pr-3 text-right whitespace-nowrap">
-        <div className="inline-flex items-center justify-end gap-1">
+      <td className="py-3 pl-1.5 pr-2.5 sm:pr-3 text-center whitespace-nowrap">
+        <div className="inline-flex items-center justify-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={() => onEdit(t)}
@@ -1085,13 +1180,15 @@ const TransactionRow = memo(function TransactionRow({
 // ==================================================================
 function ClientDetail({
   clientObj,
+  globalRate,
+  onUpdateGlobalRate,
   transactions,
   saldoTotal,
   onBack,
   setSyncStatus,
 }) {
   const [editingTx, setEditingTx] = useState(null);
-  const topContainerRef = useRef(null);
+  const formContainerRef = useRef(null);
 
   // === MAQUINA DEL TIEMPO MEMOIZADA CON REORDENAMIENTO CRONOLÓGICO Y SALDOS ACUMULADOS ===
   const displayTransactions = useMemo(() => {
@@ -1189,14 +1286,7 @@ function ClientDetail({
 
   const handleSelectEdit = useCallback((tx) => {
     setEditingTx(tx);
-    if (topContainerRef.current) {
-      topContainerRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleCancelEdit = useCallback(() => {
@@ -1217,67 +1307,58 @@ function ClientDetail({
   );
 
   return (
-    <div ref={topContainerRef} className="min-h-screen bg-slate-50 pb-20">
-      {/* Barra Superior Sticky con Glassmorphism */}
-      <div className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
-        <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 hover:text-indigo-600 bg-slate-100/80 hover:bg-indigo-50 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Clientes</span>
-          </button>
+    <div className="min-h-screen bg-slate-50 pb-20">
+      {/* TARJETA SUPERIOR OSCURA FIJA (STICKY HEADER) — La tabla pasa por debajo al hacer scroll */}
+      <div className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md pt-2 sm:pt-3 pb-3 px-3 sm:px-4 border-b border-slate-200/70 shadow-sm">
+        <div className="max-w-xl mx-auto">
+          <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-4 sm:p-5 shadow-xl shadow-slate-900/15 border border-slate-800 relative overflow-hidden">
+            <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              {clientObj.tableType === 'percentage'
-                ? 'Tabla %'
-                : 'Tabla Multiplicador'}
-            </span>
-            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
-              {clientObj.name[0]?.toUpperCase()}
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={onBack}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-200 hover:text-white bg-white/10 hover:bg-white/20 border border-white/10 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Clientes</span>
+                </button>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300 block leading-tight">
+                    Estado de Cuenta
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight">
+                    {clientObj.name}
+                  </h2>
+                </div>
+              </div>
+
+              <span className="text-[10px] font-bold text-slate-300 bg-white/10 border border-white/10 px-2.5 py-1 rounded-lg uppercase tracking-wider">
+                {clientObj.tableType === 'percentage'
+                  ? 'Tabla %'
+                  : 'Tabla ×'}
+              </span>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex items-baseline justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Saldo Pendiente (Debe):
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-emerald-400 tabular-nums">
+                {formato(saldoTotal)}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-4 pt-5">
-        {/* Tarjeta Resumen del Cliente */}
-        <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-5 sm:p-6 shadow-xl shadow-slate-900/10 mb-6 border border-slate-800 relative overflow-hidden">
-          <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300 block">
-                Estado de Cuenta
-              </span>
-              <h2 className="text-2xl font-extrabold text-white tracking-tight">
-                {clientObj.name}
-              </h2>
-            </div>
-            <div className="text-right">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                Movimientos
-              </span>
-              <span className="text-sm font-bold text-slate-200 tabular-nums">
-                {displayTransactions.length} reg.
-              </span>
-            </div>
-          </div>
-
-          <div className="pt-3.5 border-t border-white/10 flex items-baseline justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Saldo Pendiente (Debe):
-            </span>
-            <span className="text-2xl sm:text-3xl font-extrabold text-emerald-400 tabular-nums">
-              {formato(saldoTotal)}
-            </span>
-          </div>
-        </div>
-
+      {/* CONTENIDO DESPLAZABLE (El formulario se oculta al hacer scroll y la tabla pasa por debajo de la tarjeta fija) */}
+      <div ref={formContainerRef} className="max-w-xl mx-auto px-3 sm:px-4 pt-4">
         {/* Formulario Aislado de Alto Rendimiento (Crear y Editar) */}
         <TransactionForm
           clientObj={clientObj}
+          globalRate={globalRate}
+          onUpdateGlobalRate={onUpdateGlobalRate}
           editingTx={editingTx}
           onCancelEdit={handleCancelEdit}
           onSaveNew={handleSaveNew}
@@ -1309,16 +1390,20 @@ function ClientDetail({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs sm:text-sm">
+              <table className="w-full text-xs sm:text-sm border-collapse">
                 <thead className="bg-slate-100/80 text-slate-500 font-bold text-[10px] sm:text-[11px] uppercase tracking-wider border-b border-slate-200">
                   <tr>
-                    <th className="py-3 pl-4 pr-2 text-left">Fecha</th>
-                    <th className="py-3 px-2.5 text-right">Divisa</th>
-                    <th className="py-3 px-2.5 text-right">Pesos</th>
-                    <th className="py-3 px-3 text-right bg-indigo-50/70 text-indigo-950 border-l border-indigo-100">
+                    <th className="py-3 pl-3 sm:pl-4 pr-1.5 text-left">
+                      Fecha
+                    </th>
+                    <th className="py-3 px-1.5 sm:px-2.5 text-right">Divisa</th>
+                    <th className="py-3 px-1.5 sm:px-2.5 text-right">Pesos</th>
+                    <th className="py-3 px-2.5 sm:px-4 text-center bg-indigo-50/70 text-indigo-950 border-x border-indigo-100 min-w-[110px] sm:min-w-[135px]">
                       Acumulado
                     </th>
-                    <th className="py-3 pl-2 pr-3 text-right">Acciones</th>
+                    <th className="py-3 pl-1.5 pr-2.5 sm:pr-3 text-center">
+                      Acciones
+                    </th>
                   </tr>
                 </thead>
 
