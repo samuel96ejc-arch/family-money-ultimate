@@ -1084,6 +1084,12 @@ const TransactionRow = memo(function TransactionRow({
     const parts = t.fecha.split('/');
     return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : t.fecha;
   }, [t.fecha]);
+  // «Bot · op 8 · Neyra → Eliana · CI 123» → título «Bot · op 8» + detalle pequeño debajo (que pueda partirse en líneas)
+  const [descTitulo, descDetalle] = useMemo(() => {
+    const d = String(t.descripcion ?? '');
+    const m = /^(Bot · (?:op|manual) \S+)(?: · (.+))?$/.exec(d);
+    return m ? [m[1], m[2] ?? ''] : [d, ''];
+  }, [t.descripcion]);
 
   return (
     <tr
@@ -1110,8 +1116,13 @@ const TransactionRow = memo(function TransactionRow({
                 isVenta ? 'text-slate-400' : 'text-emerald-600'
               }`}
             >
-              {t.descripcion}
+              {descTitulo}
             </span>
+            {descDetalle && (
+              <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 leading-snug whitespace-normal break-words max-w-[8.5rem] sm:max-w-[15rem] md:max-w-[20rem] mt-0.5">
+                {descDetalle}
+              </span>
+            )}
           </div>
         </div>
       </td>
@@ -1310,7 +1321,7 @@ function ClientDetail({
     <div className="min-h-screen bg-slate-50 pb-20">
       {/* TARJETA SUPERIOR OSCURA FIJA (STICKY HEADER) — La tabla pasa por debajo al hacer scroll */}
       <div className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md pt-2 sm:pt-3 pb-3 px-3 sm:px-4 border-b border-slate-200/70 shadow-sm">
-        <div className="max-w-xl mx-auto">
+        <div className="max-w-xl md:max-w-3xl mx-auto">
           <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-4 sm:p-5 shadow-xl shadow-slate-900/15 border border-slate-800 relative overflow-hidden">
             <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
 
@@ -1353,7 +1364,7 @@ function ClientDetail({
       </div>
 
       {/* CONTENIDO DESPLAZABLE (El formulario se oculta al hacer scroll y la tabla pasa por debajo de la tarjeta fija) */}
-      <div ref={formContainerRef} className="max-w-xl mx-auto px-3 sm:px-4 pt-4">
+      <div ref={formContainerRef} className="max-w-xl md:max-w-3xl mx-auto px-3 sm:px-4 pt-4">
         {/* Formulario Aislado de Alto Rendimiento (Crear y Editar) */}
         <TransactionForm
           clientObj={clientObj}
