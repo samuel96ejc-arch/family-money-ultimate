@@ -1088,8 +1088,12 @@ const TransactionRow = memo(function TransactionRow({
   const [descTitulo, descDetalle] = useMemo(() => {
     const d = String(t.descripcion ?? '');
     const m = /^(Bot · (?:op|manual) \S+)(?: · (.+))?$/.exec(d);
-    return m ? [m[1], m[2] ?? ''] : [d, ''];
-  }, [t.descripcion]);
+    if (!m) return [d, ''];
+    // En la propia cuenta del cliente no se repite su nombre («Neyra → Eliana…» → «Eliana…»)
+    const det = m[2] ?? '';
+    const pref = `${t.cliente ?? ''} → `;
+    return [m[1], t.cliente && det.startsWith(pref) ? det.slice(pref.length) : det];
+  }, [t.descripcion, t.cliente]);
 
   return (
     <tr
@@ -1100,7 +1104,7 @@ const TransactionRow = memo(function TransactionRow({
       }`}
     >
       {/* Fecha y Tipo */}
-      <td className="py-3 pl-3 sm:pl-4 pr-1.5 whitespace-nowrap">
+      <td className="py-3 pl-2 sm:pl-4 pr-1 sm:pr-1.5 whitespace-nowrap">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <span
             className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
@@ -1119,7 +1123,7 @@ const TransactionRow = memo(function TransactionRow({
               {descTitulo}
             </span>
             {descDetalle && (
-              <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 leading-snug whitespace-normal break-words max-w-[8.5rem] sm:max-w-[15rem] md:max-w-[20rem] mt-0.5">
+              <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 leading-snug whitespace-normal break-words max-w-[6.5rem] sm:max-w-[15rem] md:max-w-[20rem] mt-0.5">
                 {descDetalle}
               </span>
             )}
@@ -1128,7 +1132,7 @@ const TransactionRow = memo(function TransactionRow({
       </td>
 
       {/* Divisa y Tasa */}
-      <td className="py-3 px-1.5 sm:px-2.5 text-right whitespace-nowrap tabular-nums">
+      <td className="py-3 px-1 sm:px-2.5 text-right whitespace-nowrap tabular-nums">
         {isVenta ? (
           <div>
             <span className="font-mono font-semibold text-slate-700 text-[11px] sm:text-xs md:text-sm leading-tight block">
@@ -1145,7 +1149,7 @@ const TransactionRow = memo(function TransactionRow({
 
       {/* Pesos */}
       <td
-        className={`py-3 px-1.5 sm:px-2.5 text-right font-bold text-[11px] sm:text-xs md:text-sm whitespace-nowrap tabular-nums ${
+        className={`py-3 px-1 sm:px-2.5 text-right font-bold text-[11px] sm:text-xs md:text-sm whitespace-nowrap tabular-nums ${
           isVenta ? 'text-slate-800' : 'text-emerald-600'
         }`}
       >
@@ -1153,18 +1157,18 @@ const TransactionRow = memo(function TransactionRow({
       </td>
 
       {/* Acumulado (Completo y Centrado sin recortes) */}
-      <td className="py-3 px-2.5 sm:px-4 text-center font-extrabold text-[11px] sm:text-xs md:text-sm text-indigo-950 bg-indigo-50/50 border-x border-indigo-100/80 whitespace-nowrap tabular-nums min-w-[110px] sm:min-w-[135px]">
+      <td className="py-3 px-1.5 sm:px-4 text-center font-extrabold text-[11px] sm:text-xs md:text-sm text-indigo-950 bg-indigo-50/50 border-x border-indigo-100/80 whitespace-nowrap tabular-nums sm:min-w-[135px]">
         {formato(t.saldoAcumulado)}
       </td>
 
       {/* Acciones: Editar (Lápiz) + Eliminar (Basurero) */}
-      <td className="py-3 pl-1.5 pr-2.5 sm:pr-3 text-center whitespace-nowrap">
-        <div className="inline-flex items-center justify-center gap-0.5 sm:gap-1">
+      <td className="py-3 pl-0.5 sm:pl-1.5 pr-1 sm:pr-3 text-center whitespace-nowrap">
+        <div className="inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={() => onEdit(t)}
             title="Editar registro"
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors cursor-pointer ${
               isBeingEdited
                 ? 'bg-amber-500 text-white'
                 : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
@@ -1176,7 +1180,7 @@ const TransactionRow = memo(function TransactionRow({
             type="button"
             onClick={() => onDelete(t.id)}
             title="Eliminar registro"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+            className="p-1 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -1320,7 +1324,7 @@ function ClientDetail({
   return (
     <div className="min-h-screen bg-slate-50 pb-20">
       {/* TARJETA SUPERIOR OSCURA FIJA (STICKY HEADER) — La tabla pasa por debajo al hacer scroll */}
-      <div className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md pt-2 sm:pt-3 pb-3 px-3 sm:px-4 border-b border-slate-200/70 shadow-sm">
+      <div className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md pt-2 sm:pt-3 pb-3 px-2 sm:px-4 border-b border-slate-200/70 shadow-sm">
         <div className="max-w-xl md:max-w-3xl mx-auto">
           <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-4 sm:p-5 shadow-xl shadow-slate-900/15 border border-slate-800 relative overflow-hidden">
             <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
@@ -1364,7 +1368,7 @@ function ClientDetail({
       </div>
 
       {/* CONTENIDO DESPLAZABLE (El formulario se oculta al hacer scroll y la tabla pasa por debajo de la tarjeta fija) */}
-      <div ref={formContainerRef} className="max-w-xl md:max-w-3xl mx-auto px-3 sm:px-4 pt-4">
+      <div ref={formContainerRef} className="max-w-xl md:max-w-3xl mx-auto px-2 sm:px-4 pt-4">
         {/* Formulario Aislado de Alto Rendimiento (Crear y Editar) */}
         <TransactionForm
           clientObj={clientObj}
@@ -1404,16 +1408,16 @@ function ClientDetail({
               <table className="w-full text-xs sm:text-sm border-collapse">
                 <thead className="bg-slate-100/80 text-slate-500 font-bold text-[10px] sm:text-[11px] uppercase tracking-wider border-b border-slate-200">
                   <tr>
-                    <th className="py-3 pl-3 sm:pl-4 pr-1.5 text-left">
+                    <th className="py-3 pl-2 sm:pl-4 pr-1 sm:pr-1.5 text-left">
                       Fecha
                     </th>
-                    <th className="py-3 px-1.5 sm:px-2.5 text-right">Divisa</th>
-                    <th className="py-3 px-1.5 sm:px-2.5 text-right">Pesos</th>
-                    <th className="py-3 px-2.5 sm:px-4 text-center bg-indigo-50/70 text-indigo-950 border-x border-indigo-100 min-w-[110px] sm:min-w-[135px]">
+                    <th className="py-3 px-1 sm:px-2.5 text-right">Divisa</th>
+                    <th className="py-3 px-1 sm:px-2.5 text-right">Pesos</th>
+                    <th className="py-3 px-1.5 sm:px-4 text-center bg-indigo-50/70 text-indigo-950 border-x border-indigo-100 sm:min-w-[135px]">
                       Acumulado
                     </th>
-                    <th className="py-3 pl-1.5 pr-2.5 sm:pr-3 text-center">
-                      Acciones
+                    <th className="py-3 pl-0.5 sm:pl-1.5 pr-1 sm:pr-3 text-center">
+                      <span className="hidden sm:inline">Acciones</span>
                     </th>
                   </tr>
                 </thead>
