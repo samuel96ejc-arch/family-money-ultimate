@@ -35,7 +35,9 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 
 import {
-  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   addDoc,
   updateDoc,
@@ -43,6 +45,10 @@ import {
   doc,
   onSnapshot,
   setDoc,
+  query,
+  where,
+
+
 } from 'firebase/firestore';
 
 // ------------------------------------------------------------------
@@ -62,7 +68,15 @@ const firebaseConfig = {
 // Inicializar Firebase
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+// Caché en el teléfono: al volver a abrir la app, Firestore no tiene que bajar todo otra vez.
+const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
+
+// Ahorro de lecturas (plan gratuito: 50.000 por día). La app NO baja todo el historial: el bot guarda
+// cada madrugada en config/saldos_corte el saldo de cada cuenta antes de una fecha (hoy − 45 días) y la
+// app solo baja los movimientos posteriores a esa fecha (en tiempo real).
+const valorMov = (t) => (t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0));
 
 // ID COMPARTIDO PARA LA SINCRONIZACIÓN ENTRE DISPOSITIVOS
 const SHARED_ACCOUNT_ID = 'cuenta_principal_family_money';
@@ -113,6 +127,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [desdeIso, setDesdeIso] = useState(null);
+  const [corte, setCorte] = useState(null);
 
   useEffect(() => {
     signInAnonymously(auth).catch((error) => {
@@ -181,19 +197,37 @@ export default function App() {
       (err) => console.error(err)
     );
 
+    // Corte de saldos que el bot calcula cada madrugada: saldo de cada cuenta ANTES de «corte» (1 lectura).
+    const unsubscribeCorte = onSnapshot(
+      doc(db, 'users', SHARED_ACCOUNT_ID, 'config', 'saldos_corte'),
+      (d) => {
+        if (d.exists() && d.data().corte) {
+          const c = d.data();
+          setCorte({ corte: c.corte, saldos: c.saldos || {} });
+          setDesdeIso((x) => (x && x <= c.corte ? x : c.corte));
+        } else {
+          setErrorMsg('Falta el corte de saldos. Avísele a soporte para que lo genere.');
+          setLoading(false);
+        }
+      },
+      (err) => console.error(err)
+    );
+
+    return () => {
+      unsubscribeConfig();
+      unsubscribeCorte();
+    };
+  }, [user]);
+
+  // Solo los movimientos desde «desdeIso» (en tiempo real), nunca el historial completo.
+  useEffect(() => {
+    if (!user || !desdeIso) return;
     const transRef = collection(db, 'users', SHARED_ACCOUNT_ID, 'transactions');
-
-    const unsubscribeTrans = onSnapshot(
-      transRef,
+    return onSnapshot(
+      query(transRef, where('fechaIso', '>=', desdeIso)),
       (snapshot) => {
-        const data = snapshot.docs.map((docItem) => ({
-          id: docItem.id,
-          ...docItem.data(),
-        }));
-
-        // Ordenamiento base por timestamp real para un cálculo preciso del acumulado histórico
+        const data = snapshot.docs.map((docItem) => ({ id: docItem.id, ...docItem.data() }));
         data.sort((a, b) => a.timestamp - b.timestamp);
-
         setTransactions(data);
         setLoading(false);
         setSyncStatus('saved');
@@ -204,36 +238,39 @@ export default function App() {
         setLoading(false);
       }
     );
+  }, [user, desdeIso]);
 
-    return () => {
-      unsubscribeConfig();
-      unsubscribeTrans();
-    };
-  }, [user]);
+  // Saldo anterior a «desdeIso» = corte − lo que hay entre desdeIso y el corte (si se pidió ver más atrás)
+  const anteriores = useMemo(() => {
+    if (!corte) return {};
+    const m = { ...corte.saldos };
+    for (const t of transactions) if (t.cliente && t.fechaIso < corte.corte) m[t.cliente] = (m[t.cliente] || 0) - valorMov(t);
+    return m;
+  }, [corte, transactions]);
 
-  // Mapa memoizado de saldos por cliente: O(N) una sola vez cuando cambian las transacciones
-  const saldosPorCliente = useMemo(() => {
-    const map = {};
-    for (let i = 0; i < transactions.length; i++) {
-      const t = transactions[i];
-      const nombre = t.cliente;
-      if (!nombre) continue;
-      const delta =
-        t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0);
-      map[nombre] = (map[nombre] || 0) + delta;
-    }
-    return map;
-  }, [transactions]);
-
+  // Saldo actual = saldo al corte + todo lo cargado desde el corte
   const getSaldoCliente = useCallback(
-    (nombre) => saldosPorCliente[nombre] || 0,
-    [saldosPorCliente]
+    (nombre) => {
+      let s = corte?.saldos?.[nombre] || 0;
+      for (const t of transactions) if (t.cliente === nombre && t.fechaIso >= (corte?.corte || '')) s += valorMov(t);
+      return s;
+    },
+    [corte, transactions]
   );
 
   const clientTransactions = useMemo(() => {
     if (!selectedClient) return [];
     return transactions.filter((t) => t.cliente === selectedClient.name);
   }, [transactions, selectedClient]);
+
+  // «Ver anteriores»: amplía la ventana 60 días más (para todos), sin bajar el historial completo
+  const verAnteriores = useCallback(() => {
+    setDesdeIso((d) => {
+      const x = new Date(`${d}T12:00:00Z`);
+      x.setUTCDate(x.getUTCDate() - 60);
+      return x.toISOString().slice(0, 10);
+    });
+  }, []);
 
   const agregarClienteNuevo = useCallback(
     async (nombre, tipoTabla) => {
@@ -289,7 +326,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  if (loading)
+  if (loading || (user && !corte && !errorMsg))
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 text-white gap-4">
         <div className="relative flex items-center justify-center">
@@ -370,6 +407,9 @@ export default function App() {
           globalRate={clientsRates[selectedClient.name]}
           onUpdateGlobalRate={updateClientRateGlobal}
           transactions={clientTransactions}
+          saldoInicial={anteriores[selectedClient.name] || 0}
+          desdeIso={desdeIso}
+          onVerAnteriores={verAnteriores}
           saldoTotal={getSaldoCliente(selectedClient.name)}
           onBack={handleBackToDashboard}
           setSyncStatus={setSyncStatus}
@@ -1198,6 +1238,9 @@ function ClientDetail({
   globalRate,
   onUpdateGlobalRate,
   transactions,
+  saldoInicial = 0,
+  desdeIso,
+  onVerAnteriores,
   saldoTotal,
   onBack,
   setSyncStatus,
@@ -1218,7 +1261,8 @@ function ClientDetail({
     transactionsToSort.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
     // Calcular el saldo histórico acumulado paso a paso fila por fila
-    let runningBalance = 0;
+    // Empieza en el saldo anterior a los movimientos que se muestran (calculado en el servidor)
+    let runningBalance = saldoInicial;
     const transactionsWithBalance = transactionsToSort.map((t) => {
       const valor = t.tipo === 'venta' ? t.pesos || 0 : -(t.valorAbono || 0);
       runningBalance += valor;
@@ -1227,7 +1271,9 @@ function ClientDetail({
 
     // INVERTIR: Para visualización, lo más nuevo que ingresaste aparecerá de PRIMERO
     return [...transactionsWithBalance].reverse();
-  }, [transactions]);
+  }, [transactions, saldoInicial]);
+
+  const desdeTexto = desdeIso ? `${desdeIso.slice(8, 10)}/${desdeIso.slice(5, 7)}/${desdeIso.slice(0, 4)}` : '';
 
   // Guardar nuevo registro en Firestore
   const handleSaveNew = useCallback(
@@ -1433,10 +1479,28 @@ function ClientDetail({
                       onDelete={eliminar}
                     />
                   ))}
+                  <tr className="bg-slate-50/80">
+                    <td colSpan={3} className="py-3 pl-2 sm:pl-4 pr-1 text-[11px] sm:text-xs font-bold text-slate-500">
+                      Saldo anterior al {desdeTexto}
+                    </td>
+                    <td className="py-3 px-1.5 sm:px-4 text-center font-extrabold text-[11px] sm:text-xs md:text-sm text-indigo-950 bg-indigo-50/50 border-x border-indigo-100/80 whitespace-nowrap tabular-nums">
+                      {formato(saldoInicial)}
+                    </td>
+                    <td />
+                  </tr>
                 </tbody>
               </table>
             </div>
           )}
+          <div className="p-3 text-center border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onVerAnteriores}
+              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-4 py-2 rounded-xl cursor-pointer"
+            >
+              Ver movimientos anteriores al {desdeTexto}
+            </button>
+          </div>
         </div>
       </div>
     </div>
