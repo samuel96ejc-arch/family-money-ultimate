@@ -1127,12 +1127,15 @@ const TransactionRow = memo(function TransactionRow({
   // «Bot · op 8 · Neyra → Eliana · CI 123» → título «Bot · op 8» + detalle pequeño debajo (que pueda partirse en líneas)
   const [descTitulo, descDetalle] = useMemo(() => {
     const d = String(t.descripcion ?? '');
-    const m = /^(Bot · (?:op|manual) \S+)(?: · (.+))?$/.exec(d);
+    // Puede venir con prefijo, p. ej. «ANULADA (datos mal) · Bot · op 6 · …» (3-dic)
+    const m = /^(?:(.+?) · )?(Bot · (?:op|manual) \S+)(?: · (.+))?$/.exec(d);
     if (!m) return [d, ''];
     // En la propia cuenta del cliente no se repite su nombre («Neyra → Eliana…» → «Eliana…»)
-    const det = m[2] ?? '';
+    let det = m[3] ?? '';
     const pref = `${t.cliente ?? ''} → `;
-    return [m[1], t.cliente && det.startsWith(pref) ? det.slice(pref.length) : det];
+    if (t.cliente && det.startsWith(pref)) det = det.slice(pref.length);
+    if (m[1]) det = det ? `${m[1]} · ${det}` : m[1];
+    return [m[2], det];
   }, [t.descripcion, t.cliente]);
 
   return (
@@ -1156,7 +1159,7 @@ const TransactionRow = memo(function TransactionRow({
               {fechaCorta}
             </span>
             <span
-              className={`text-[9px] sm:text-[10px] font-semibold uppercase tracking-wide block leading-tight ${
+              className={`text-[9px] sm:text-[10px] font-semibold uppercase tracking-wide block leading-tight whitespace-normal break-words max-w-[6.5rem] sm:max-w-[15rem] md:max-w-[20rem] ${
                 isVenta ? 'text-slate-400' : 'text-emerald-600'
               }`}
             >
